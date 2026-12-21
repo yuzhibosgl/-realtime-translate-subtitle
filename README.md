@@ -1,5 +1,14 @@
 # 实时语音翻译字幕 · Live Translate Subtitle
 
+[![Release](https://img.shields.io/github/v/release/yuzhibosgl/-realtime-translate-subtitle?color=2f81f7&label=release)](https://github.com/yuzhibosgl/-realtime-translate-subtitle/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-3fb950.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078d6.svg)](#系统要求)
+[![Size](https://img.shields.io/badge/installer-20.4%20MB-d29922.svg)](https://github.com/yuzhibosgl/-realtime-translate-subtitle/releases/latest)
+
+**[⬇️ 下载最新版](https://github.com/yuzhibosgl/-realtime-translate-subtitle/releases/latest)**　·　
+[安装包](https://github.com/yuzhibosgl/-realtime-translate-subtitle/releases/latest/download/live-translate-subtitle-v2.0.0-setup.exe)　·　
+[便携版](https://github.com/yuzhibosgl/-realtime-translate-subtitle/releases/latest/download/live-translate-subtitle-v2.0.0-portable.zip)
+
 把正在说的话，实时翻成字幕，浮在屏幕最上层。
 
 课上老师讲英文、网课没有字幕、线上会议跟不上——这个工具会一边听，一边把话变成双语字幕。**外语一律译成中文，中文译成英文**。
@@ -69,7 +78,7 @@
 
 ### 方式一：装安装包（推荐给使用者）
 
-从 Releases 下载 `实时翻译字幕_安装包_*.exe`，双击安装，选安装位置即可。首次启动会让你选服务商、填 API Key，验证通过就会自动记住。
+从 **[Releases](https://github.com/yuzhibosgl/-realtime-translate-subtitle/releases/latest)** 下载 `live-translate-subtitle-v2.0.0-setup.exe`，双击安装，选安装位置即可。首次启动会让你选服务商、填 API Key，验证通过就会自动记住。
 
 不需要管理员权限，装到 `%LOCALAPPDATA%\Programs\实时翻译API版`。
 
