@@ -1,0 +1,197 @@
+# 实时语音翻译字幕 · Live Translate Subtitle
+
+把正在说的话，实时翻成字幕，浮在屏幕最上层。
+
+课上老师讲英文、网课没有字幕、线上会议跟不上——这个工具会一边听，一边把话变成双语字幕。**外语一律译成中文，中文译成英文**。
+
+![字幕条](screenshots/01-overlay.png)
+
+<sub>玻璃质感的字幕条，右上角两个独立开关：麦克风和系统声音，可以同时开。</sub>
+
+---
+
+## 特性
+
+- **实时双语字幕**：流式识别，话音未落字就出来；每条都保留原文，方便对照
+- **两个音源独立开关**：麦克风（听现场说话）和系统声音（听电脑在放什么），互不影响，可同时开
+- **4 家服务商任选，一个 Key 就能跑**：阿里云百炼 / DeepSeek / 硅基流动 / OpenAI，选错服务商时程序会自动认出 Key 属于哪家
+- **纯 API 版只有 20 MB**：不需要显卡、不需要下载模型，拷到任何 Windows 电脑就能用
+- **也可以完全本地跑**：Whisper + NLLB + Silero VAD，断网可用，音频不出本机
+- **玻璃质感界面**：纯 Win32 分层窗口逐像素合成，无边框、置顶、点击不抢焦点；点角色头像可收成一个可拖动的小球，不挡板书
+- **零依赖安装**：提供 Inno Setup 安装包，装到用户目录，不需要管理员权限
+
+| 设置窗口 | API Key 窗口 |
+|---|---|
+| ![设置](screenshots/02-settings.png) | ![Key](screenshots/03-api-key-dialog.png) |
+
+---
+
+## 它是怎么工作的
+
+两条链路，同一套界面：
+
+```
+纯 API 版
+  音频 ─► VAD 切句 ─► Paraformer 流式识别（云端）─► 文本 ─► 通义千问 / DeepSeek（云端）─► 字幕
+
+本地版
+  音频 ─► Silero VAD 切句 ─► Whisper 识别（本地）─► 文本 ─► NLLB-200 翻译（本地）─► 字幕
+```
+
+四个环节里，**前三个是 AI**，第四个是纯工程：
+
+| 环节 | 做什么 | 谁来干 |
+|---|---|---|
+| 切句 | 判断哪一段真的有人在说话，在静音处切开 | VAD（模型）或能量阈值（纯算法） |
+| 识别 ASR | 音频 → 文字 | Paraformer / Whisper（云端或本地模型） |
+| 翻译 MT | 文字 → 另一种文字 | 大语言模型或专用翻译模型 |
+| 呈现 | 逐像素合成玻璃窗口 | 自己写的 Win32 渲染 |
+
+---
+
+## 用到的模型
+
+| 模型 | 来源 | 类型 | 结构 | 在链路上的作用 |
+|---|---|---|---|---|
+| **Paraformer**（paraformer-realtime-v2） | 阿里云百炼 | 语音识别 ASR | 非自回归，一次预测整句；「可预测对齐」拿时间戳 | API 版的主力识别，流式返回 |
+| **Whisper** | OpenAI | 语音识别 ASR | 编码器—解码器 Transformer，80 维梅尔频谱输入，30 秒窗口，自回归解码 | 本地版识别；也能做语种探测 |
+| **SenseVoice** | 阿里云 / 硅基流动 | 语音识别 ASR | 非自回归轻量模型 | 备选识别后端 |
+| **Silero VAD** | snakers4 | 语音活动检测 | 很小的逐帧二分类网络 | 本地版切句 |
+| **NLLB-200** | Meta | 机器翻译 MT | 编码器—解码器 Transformer，靠目标语种标记决定输出语言 | 本地版翻译（**非商用协议**） |
+| **opus-mt** | 赫尔辛基大学 NLP | 机器翻译 MT | 编码器—解码器 Transformer | 早期版本用过 |
+| **通义千问 / DeepSeek / GPT-4o-mini** | 各自的云服务 | 机器翻译 MT | decoder-only 大语言模型，按指令翻译 | API 版主力翻译 |
+
+完整来源、协议、链接见 **[THIRD_PARTY.md](THIRD_PARTY.md)**。
+
+---
+
+## 快速开始
+
+### 方式一：装安装包（推荐给使用者）
+
+从 Releases 下载 `实时翻译字幕_安装包_*.exe`，双击安装，选安装位置即可。首次启动会让你选服务商、填 API Key，验证通过就会自动记住。
+
+不需要管理员权限，装到 `%LOCALAPPDATA%\Programs\实时翻译API版`。
+
+### 方式二：从源码跑
+
+```bash
+git clone https://github.com/yuzhibosgl/-realtime-translate-subtitle.git
+cd -realtime-translate-subtitle
+
+# 纯 API 版（轻量）
+pip install -r requirements-api.txt
+python live_translate_api.py
+
+# 本地版（要先下载模型，建议有 NVIDIA 显卡）
+pip install -r requirements-api.txt -r requirements-local.txt
+python live_translate.py
+```
+
+环境要求：Windows 10/11 x64、Python 3.10+。
+
+常用参数：
+
+```bash
+python live_translate_api.py --source mic      # 只开麦克风
+python live_translate_api.py --source system   # 只开系统声音
+python live_translate_api.py --source both     # 两个都开
+python live_translate_api.py --console         # 只在终端输出，不开窗口
+```
+
+---
+
+## 配置服务商
+
+| 服务商 | 识别 | 翻译模型 | 一个 Key 够吗 | 去哪拿 |
+|---|---|---|---|---|
+| 阿里云百炼 | 流式 paraformer | qwen-flash | ✅ | bailian.console.aliyun.com |
+| DeepSeek | 整段 `/v1/tools/asr` | deepseek-chat | ✅ | platform.deepseek.com |
+| 硅基流动 | 整段 SenseVoice | Qwen2.5-7B | ✅ | cloud.siliconflow.cn |
+| OpenAI | 整段 whisper-1 | gpt-4o-mini | ✅ | platform.openai.com |
+
+配置写在程序目录的 `api_config.json`（已在 `.gitignore` 里，不会被提交）：
+
+```json
+{
+  "provider": "dashscope",
+  "key": "sk-你的key",
+  "asr_key": "",
+  "mic": true,
+  "system": false
+}
+```
+
+`provider` 可选：`dashscope` / `deepseek` / `siliconflow` / `openai`。
+
+---
+
+## 项目结构
+
+```
+live_translate.py       本地版主程序（Whisper + NLLB）
+live_translate_api.py   纯 API 版主程序（Paraformer + 大模型）
+overlay.py              字幕窗口：玻璃渲染、动画、托盘、收成小球
+glass_dialog.py         玻璃质感的 Key 设置窗口（自绘 + 自处理键盘）
+providers.py            服务商表（base / model / 识别方式）
+icon.py                 表情球渲染
+grok_geo.json           表情球的几何数据
+packaging/              打包脚本（PyInstaller + Inno Setup）
+docs/使用说明.txt        面向使用者的中文说明书
+screenshots/            截图
+```
+
+打包：
+
+```powershell
+powershell -File packaging/build_api.ps1
+```
+
+> 打包有三个坑记录在脚本注释里：`_ctypes.pyd` 需要 `ffi.dll`；缺 `libssl-3-x64.dll` / `libcrypto-3-x64.dll` 会让 HTTPS 失效；`tkinter` 已经不需要了。
+
+---
+
+## 实测数据
+
+同一台机器（RTX 显卡 + 2560×1600 屏）实测，取中位数：
+
+| 指标 | 数值 |
+|---|---|
+| 流式识别首字延迟 | < 0.5 s |
+| 整段识别（2.4 s 音频） | 0.9 – 1.2 s |
+| 云端翻译 | 0.3 – 1.0 s |
+| 界面帧率 | 稳定 30 fps |
+| 安装包体积 | 20.4 MB |
+
+---
+
+## 已知限制
+
+- **纯 API 版必须联网**。断网就停，这是它的设计取舍。
+- **识别质量受环境影响**：安静环境下中英文都很稳，有口音、有背景噪音时会掉字；放音乐时可能出现重复输出的“幻觉”。
+- **只支持 Windows**（重度依赖 Win32 分层窗口）。
+- **界面只有中文**。
+- 本地版用到的 NLLB-200 是**非商用协议**，商用请换掉它。
+
+---
+
+## 协议与致谢
+
+本项目代码采用 [MIT 协议](LICENSE)。
+
+第三方库、模型、云服务、视觉参考项目的作者与协议，全部列在 **[THIRD_PARTY.md](THIRD_PARTY.md)**，请务必一并阅读 —— 其中有**非商用限制**的组件（NLLB-200）。
+
+这个项目站在很多人的肩膀上，尤其是：OpenAI 的 Whisper、Meta 的 NLLB、阿里云的 Paraformer 与通义千问、snakers4 的 Silero VAD、以及所有把权重和代码公开出来的人。
+
+---
+
+## English
+
+A real-time speech translation subtitle overlay for Windows. It listens to your microphone or to the audio your computer is playing, streams the speech into cloud (or local) ASR, translates it, and renders a translucent always-on-top subtitle bar.
+
+- Foreign languages → Chinese; Chinese → English
+- 4 providers (Alibaba DashScope, DeepSeek, SiliconFlow, OpenAI), one API key each
+- Pure-API build is ~20 MB and needs no GPU; a local build (Whisper + NLLB + Silero VAD) works offline
+- UI is a hand-written Win32 layered window — no UI framework
+
+Code is MIT licensed. See [THIRD_PARTY.md](THIRD_PARTY.md) for third-party components — note that NLLB-200 is **non-commercial**.

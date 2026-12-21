@@ -1,0 +1,8 @@
+# 本地版（需要下载模型，建议有 NVIDIA 显卡）
+# 先装 requirements-api.txt，再装这些
+torch>=2.0
+transformers>=4.40
+faster-whisper>=1.0
+ctranslate2>=4.0
+sentencepiece>=0.2
+scipy>=1.11

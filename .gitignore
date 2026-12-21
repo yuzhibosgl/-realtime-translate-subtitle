@@ -1,0 +1,27 @@
+# 密钥与运行产物（绝对不要提交）
+api_config.json
+api_key.txt
+mt_config.json
+*.log
+live_translate*.log
+
+# 打包产物
+build/
+dist/
+dist_installer/
+*.spec
+__pycache__/
+*.py[cod]
+
+# 模型与缓存
+models/
+*.bin
+*.onnx
+*.pt
+*.ct2
+
+# 系统
+Thumbs.db
+desktop.ini
+.venv/
+venv/
