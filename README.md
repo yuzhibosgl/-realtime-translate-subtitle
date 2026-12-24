@@ -13,6 +13,8 @@
 
 课上老师讲英文、网课没有字幕、线上会议跟不上——这个工具会一边听，一边把话变成双语字幕。**外语一律译成中文，中文译成英文**。
 
+> ⚠️ **免责声明**：界面里的 **Grok bot 形象**，版权归 **xAI** 所有，**禁止商用及分发**。本项目仅将其作为**占位符**供学习参考，与 xAI 无任何关联。
+
 ![字幕条](screenshots/01-overlay.png)
 
 <sub>玻璃质感的字幕条，右上角两个独立开关：麦克风和系统声音，可以同时开。</sub>
@@ -192,6 +194,8 @@ powershell -File packaging/build_api.ps1
 
 这个项目站在很多人的肩膀上，尤其是：OpenAI 的 Whisper、Meta 的 NLLB、阿里云的 Paraformer 与通义千问、snakers4 的 Silero VAD、以及所有把权重和代码公开出来的人。
 
+**关于界面形象**：界面中的 Grok bot 形象版权归 **xAI** 所有，**禁止商用及分发**；此处仅将其作为占位符供学习参考。本项目与 xAI 无任何关联。如需商用，请自行替换 `icon.py` 与 `grok_geo.json` 中的角色素材。
+
 ---
 
 ## English
@@ -204,3 +208,5 @@ A real-time speech translation subtitle overlay for Windows. It listens to your 
 - UI is a hand-written Win32 layered window — no UI framework
 
 Code is MIT licensed. See [THIRD_PARTY.md](THIRD_PARTY.md) for third-party components — note that NLLB-200 is **non-commercial**.
+
+**Disclaimer:** the Grok bot character shown in the UI is the property of **xAI**. It is used only as a placeholder for study and reference; **commercial use and redistribution are prohibited**. This project is not affiliated with xAI.
