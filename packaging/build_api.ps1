@@ -8,6 +8,7 @@
 #   2) 缺 libssl-3-x64.dll 和 libcrypto-3-x64.dll 时，
 #      http.client 会报 "module 'http.client' has no attribute 'HTTPSConnection'"
 #   3) 别把 api_config.json 和 *.log 打进分发包
+   4) v3.0 屏幕翻译用 OpenCV（cv2），打包会多约 110 MB；hidden-import 要带 screen_vlm 和 cv2
 #
 # 需要：Python 3.10 + PyInstaller（pip install pyinstaller）
 
@@ -25,6 +26,7 @@ $LibBin = & $Py -c "import sysconfig; print(sysconfig.get_paths()['data'] + r'\L
     --add-binary "$LibBin\libcrypto-3-x64.dll;." `
     --hidden-import sounddevice --hidden-import soundcard --hidden-import websockets `
     --hidden-import _ssl --hidden-import providers --hidden-import glass_dialog `
+    --hidden-import screen_vlm --hidden-import cv2 `
     --exclude-module torch --exclude-module transformers --exclude-module scipy `
     --exclude-module matplotlib --exclude-module PyQt5 --exclude-module PySide2 `
     --exclude-module IPython --exclude-module pytest --exclude-module tkinter `

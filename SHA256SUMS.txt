@@ -1,6 +1,6 @@
-# 实时翻译字幕 v2.0.0 校验值
+# 实时翻译字幕 v3.0.0 校验值
 # Windows:  certutil -hashfile "文件名" SHA256
 # PowerShell: Get-FileHash "文件名" -Algorithm SHA256
 
-33cab23eb747e7758ade4263a200ffa34e908fd5c588b6e34e81ccf27a69ad88  live-translate-subtitle-v2.0.0-setup.exe      # 安装包（推荐），20.4 MB
-7c0dd430a31eeca5f19de8b856f84bd55ea9a6c2eb6e67f0391af41bb59b14cf  live-translate-subtitle-v2.0.0-portable.zip   # 便携版（解压即用），30.8 MB
+7822c1191062203bf5c3cdd1791cf2bfc1e5f82f212bd0987a9e6a27ec79ae2a  live-translate-subtitle-v3.0.0-setup.exe   # 安装包（推荐），47.8 MB
+39e2266e4d710d1b3044fa0ce5faa9dc80abd651f9c52ce609ee75d396c14b36  live-translate-subtitle-v3.0.0-portable.zip   # 便携版（解压即用），73.1 MB

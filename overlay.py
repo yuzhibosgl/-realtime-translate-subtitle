@@ -180,6 +180,7 @@ class Overlay:
         self.on_toggle_source = None    # 回调：on_toggle_source("mic"/"sys")
         self.collapsed = False          # 收起成小球
         self.on_collapse = None         # 收起/展开回调：True=已收起
+        self.on_screen_active = None    # 屏幕翻译页开关回调：True=进入，False=退出
         self._expanded_geom = None      # 展开时的 (w, h, x, y)，收起后还原用
         self._anim = None               # 收起/展开动画状态
         self._panel_snapshot = None     # 收起前那一帧面板，展开动画复用它
@@ -197,6 +198,15 @@ class Overlay:
         self._body = None
         self._layer_key = None
         self._talking_until = 0.0
+        # ---- 屏幕翻译结果页 ----
+        self.screen_data = None      # None = 正常语音字幕；dict = 结果页
+        self._morph = None           # 拉伸果冻动画状态
+        self._screen_close_rect = None
+        self._screen_layer = None
+        self._screen_layer_key = None
+        self._screen_bgra = None
+        self._speech_geom = None     # 去结果页之前的语音条几何
+        self._callbacks = []
         self._make_window()
         self._set_timer(ANIM_MS)
         self._capture_backdrop()
@@ -204,26 +214,32 @@ class Overlay:
 
     # ---------------- 遮罩与折射场 ----------------
     def _build_fields(self):
-        """返回 (胶囊遮罩, 位移 dx, dy, 边缘权重 rim, ys)。"""
+        """返回 (遮罩, 位移 dx, dy, 边缘权重 rim, ys)。
+
+        语音字幕条是胶囊（圆角 = 高/2）；屏幕翻译结果页是大圆角矩形。
+        """
         W, H = self.w, self.h
         ys, xs = np.mgrid[0:H, 0:W].astype(np.float32)
 
-        # 4 倍超采样绘制胶囊，缩回后边缘抗锯齿
-        s = 4
+        screen = getattr(self, "screen_data", None) is not None
+        rad = H / 2.0 if not screen else float(min(H / 2.0, 56 * self.scale))
+
+        # 超采样绘制圆角形状，缩回后边缘抗锯齿（大窗口用 2 倍就够，省时间）
+        s = 2 if screen else 4
         big = Image.new("L", (W * s, H * s), 0)
         ImageDraw.Draw(big).rounded_rectangle(
-            [0, 0, W * s - 1, H * s - 1], radius=(H * s) // 2, fill=255)
+            [0, 0, W * s - 1, H * s - 1], radius=int(rad * s), fill=255)
         mask = np.asarray(big.resize((W, H), Image.LANCZOS), dtype=np.float32) / 255.0
 
-        r = H / 2.0
-        cx = np.clip(xs, r, W - r)
-        dist = np.hypot(xs - cx, ys - r)
-        edge = np.clip(r - dist, 0, r)                       # 0 = 在边缘
+        cx = np.clip(xs, rad, W - rad)
+        cy = np.clip(ys, rad, H - rad)
+        dist = np.hypot(xs - cx, ys - cy)
+        edge = np.clip(rad - dist, 0, rad)                   # 0 = 在边缘
         rim = np.clip(1.0 - edge / (RIM_WIDTH * self.scale), 0, 1) ** 1.6
         rim = rim * (mask > 0.01)
 
         nx = -(xs - cx)
-        ny = -(ys - r)
+        ny = -(ys - cy)
         norm = np.maximum(np.hypot(nx, ny), 1e-3)
         strength = rim * LENS_STRENGTH * self.scale
         dx = nx / norm * strength
@@ -236,6 +252,14 @@ class Overlay:
 
     @staticmethod
     def _sample(chan, sx, sy):
+        try:                      # cv2 的 remap 比 numpy 快一个数量级（折射每次合成都跑）
+            import cv2
+            return cv2.remap(np.ascontiguousarray(chan, dtype=np.float32),
+                             np.ascontiguousarray(sx, dtype=np.float32),
+                             np.ascontiguousarray(sy, dtype=np.float32),
+                             cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        except Exception:
+            pass
         hh, ww = chan.shape
         sx = np.clip(sx, 0, ww - 1.001)
         sy = np.clip(sy, 0, hh - 1.001)
@@ -274,6 +298,22 @@ class Overlay:
                 elif lp == WM_LBUTTONDBLCLK:
                     self._toggle_visible()
                 return 0
+            if msg == 0x0312:      # WM_HOTKEY — 屏幕翻译（VLM）
+                cb = getattr(self, "on_screen_translate", None)
+                if cb:
+                    try:
+                        cb()
+                    except Exception:
+                        pass
+                return 0
+            if msg == WM_APP + 3:
+                if self._callbacks:
+                    cb = self._callbacks.pop(0)
+                    try:
+                        cb()
+                    except Exception:
+                        log.exception("窗口回调失败")
+                return 0
             if msg == WM_APP + 1:
                 self._render_and_push()
                 return 0
@@ -289,6 +329,11 @@ class Overlay:
                 pt = wintypes.POINT()
                 u.GetCursorPos(ctypes.byref(pt))
                 cx, cy = pt.x - self.x, pt.y - self.y
+                if self.screen_data is not None:
+                    r = self._screen_close_rect
+                    if r and r[0] <= cx <= r[2] and r[1] <= cy <= r[3]:
+                        self.end_screen_result()
+                        return 0
                 # 点在音源开关上就切换音源，不要开始拖动
                 if self._toggle_rect and not self.collapsed:
                     x0, y0, x1, y1 = self._toggle_rect
@@ -336,7 +381,7 @@ class Overlay:
                         self._press_icon = False
                         self.toggle_collapsed()
                         return 0
-                    if not self.collapsed:
+                    if self._moved and not self.collapsed:   # 只有真的拖动过才重抓背景
                         self._capture_backdrop()
                     self._render_and_push()
                 return 0
@@ -345,6 +390,9 @@ class Overlay:
                 self._scroll_by(-delta / 120.0)
                 return 0
             if msg == WM_RBUTTONUP:
+                if self.screen_data is not None:
+                    self.end_screen_result()
+                    return 0
                 if self.collapsed:
                     return 0          # 小球上右键不退出，避免误关；退出走托盘菜单
                 u.PostMessageW(hwnd, WM_CLOSE, 0, 0)
@@ -381,6 +429,10 @@ class Overlay:
         except Exception:
             pass
         self._tray_add()
+        try:      # 屏幕翻译热键 Ctrl+Alt+T（注册失败也不影响托盘菜单）
+            u.RegisterHotKey(self._hwnd, 0x4C31, 0x0003, ord("T"))
+        except Exception:
+            pass
 
         self._hdc_screen = u.GetDC(0)
         self._mem_dc = g.CreateCompatibleDC(self._hdc_screen)
@@ -436,9 +488,12 @@ class Overlay:
         self._frame_key = None
         self._base_key = None
         self._base_cache = None
+        self._screen_bgra = None
 
     def _hit_ball(self, cx, cy):
         """按下点是否落在角色上（收起时整个窗口就是球）。"""
+        if self.screen_data is not None:
+            return False
         if self.collapsed:
             return 0 <= cx <= self.w and 0 <= cy <= self.h
         try:
@@ -452,7 +507,8 @@ class Overlay:
     def toggle_collapsed(self, collapse=None):
         """收起成小球 / 展开成字幕条。collapse 为 None 时取反。"""
         target = (not self.collapsed) if collapse is None else bool(collapse)
-        if target == self.collapsed or not self._hwnd or self._anim is not None:
+        if (target == self.collapsed or not self._hwnd or self._anim is not None
+                or self.screen_data is not None):
             return
         if target:
             # 以角色中心为锚点向内收；动画期间窗口尺寸不变，最后一步才真正缩小
@@ -607,14 +663,22 @@ class Overlay:
 
     def _capture_backdrop(self):
         try:
+            was_visible = bool(u.IsWindowVisible(self._hwnd))
             u.ShowWindow(self._hwnd, SW_HIDE)
             img = ImageGrab.grab(bbox=(self.x, self.y, self.x + self.w, self.y + self.h))
-            u.ShowWindow(self._hwnd, SW_SHOW)
+            if was_visible:      # 本来就藏着的（比如正在等 VLM）别把它弄出来
+                u.ShowWindow(self._hwnd, SW_SHOW)
             self.backdrop = img.convert("RGB").filter(
                 ImageFilter.GaussianBlur(BLUR * self.scale))
         except Exception:
             self.backdrop = None
         self._base_cache = None
+        # 背景换了，渲染缓存也要作废（不然 _render 还会贴回旧底图）
+        self._frame_key = None
+        self._frame_base = None
+        self._base_key = None
+        self._base_bgra = None
+        self._screen_bgra = None
 
     # ---------------- 绘制 ----------------
     def _font(self, size, bold=False):
@@ -732,6 +796,10 @@ class Overlay:
         return img
 
     def _render(self):
+        if self._morph is not None:
+            return self._render_morph()
+        if self.screen_data is not None:
+            return self._render_screen_result()
         if self._anim is not None:
             return self._render_anim()
 
@@ -1028,7 +1096,10 @@ class Overlay:
         moving = self._track_cursor(dt)
         blinking = (now < self._blink_until or now < self._wink_until
                     or now >= self._next_blink)
-        busy = self.phase != "ready" or not self._settled() or blinking or moving
+        if self.screen_data is not None:
+            busy = self._morph is not None      # 结果页静止不重绘，只等滚轮
+        else:
+            busy = self.phase != "ready" or not self._settled() or blinking or moving
         # 30 帧节拍：系统定时器实际是 15.6ms 一格，留一点容差才能稳定赶上一帧
         if busy and now + 0.006 >= self._next_frame:
             self._render_and_push()
@@ -1110,12 +1181,383 @@ class Overlay:
         y = (self.h - size) // 2 + int(self._icon_shift[1])
         return frame, x, y
 
+    # ---------------- 屏幕翻译结果页：玻璃 + 果冻拉伸 ----------------
+    def post(self, cb):
+        """把回调交给窗口线程（消息循环）去执行。"""
+        self._callbacks.append(cb)
+        if self._hwnd:
+            u.PostMessageW(self._hwnd, WM_APP + 3, 0, 0)
+
+    def _notify_screen_active(self, active):
+        cb = getattr(self, "on_screen_active", None)
+        if cb:
+            try:
+                cb(bool(active))
+            except Exception:
+                log.exception("屏幕翻译状态回调失败")
+
+    def start_screen_loading(self, req_id, meta=""):
+        """热键按下后：现有字幕条原地「果冻拉伸」成玻璃 loading 页。
+
+        动画矩形从当前窗口 (x0,y0,w0,h0) 弹簧插值到结果页 (x1,y1,w1,h1)：
+        窗口原地长大/滑到中央，不再先搬出一个屏幕中间的新窗口。
+        """
+        if self.screen_data is not None:
+            return
+        old = self._render()
+        w0, h0, x0, y0 = self.w, self.h, self.x, self.y
+        self._speech_geom = (w0, h0, x0, y0)
+
+        sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
+        w1 = min(sw - 120, int(sw * 0.72))
+        h1 = min(sh - 160, int(sh * 0.72))
+        x1, y1 = (sw - w1) // 2, (sh - h1) // 2
+
+        self.screen_data = {"text": "", "meta": meta, "loading": True,
+                            "req": req_id}
+        self._notify_screen_active(True)
+        self._screen_layer = None
+        self._screen_layer_key = None
+        self._screen_bgra = None
+        self._screen_close_rect = None
+        self._toggle_rects = []
+        self._toggle_rect = None
+        self._scroll = 0
+        self._follow = False
+
+        # ---- 1) 合成 loading 玻璃页（窗口此刻还藏着；只借用 w1 的数值排版）----
+        self.w, self.h, self.x, self.y = w1, h1, x1, y1
+        self._fields = self._build_fields()
+        self._grain_cache = None
+        self._capture_backdrop()
+        target = self._render_screen_result()
+        base = self._base_cache
+
+        # ---- 2) 动画矩形：中心单调走到终态，宽高按弹簧放大（过冲回弹）----
+        c0x, c0y = x0 + w0 / 2.0, y0 + h0 / 2.0
+        c1x, c1y = x1 + w1 / 2.0, y1 + h1 / 2.0
+
+        def _e(pp):
+            return 1 - math.exp(-3.0 * pp) * (
+                math.cos(8.0 * pp) + (3.0 / 8.0) * math.sin(8.0 * pp))
+
+        xs, ys, xes, yes = [], [], [], []
+        for i in range(0, 101):
+            ee = _e(i / 100.0)
+            ep = min(ee, 1.0)
+            ww = w0 + (w1 - w0) * ee
+            hh = h0 + (h1 - h0) * ee
+            ccx = c0x + (c1x - c0x) * ep
+            ccy = c0y + (c1y - c0y) * ep
+            xs.append(int(ccx - ww / 2))
+            ys.append(int(ccy - hh / 2))
+            xes.append(int(ccx + ww / 2) + 1)
+            yes.append(int(ccy + hh / 2) + 1)
+        ux = max(0, min(xs))
+        uy = max(0, min(ys))
+        ux2 = min(sw, max(xes))
+        uy2 = min(sh, max(yes))
+        uw = max(w0, ux2 - ux)
+        uh = max(h0, uy2 - uy)
+
+        try:
+            pm_old = self._premultiply(old)
+            pm_target = self._premultiply(target)
+        except Exception:
+            pm_old = pm_target = None
+
+        self._apply_geometry(uw, uh, ux, uy)   # 窗口改成动画包围盒（透明处看不见）
+        self._morph = {"t0": time.time(), "dur": 1.45,
+                       "old": None, "old_img": old,
+                       "old_xy": (x0 - ux, y0 - uy),
+                       "target": target, "w0": w0, "h0": h0,
+                       "w1": w1, "h1": h1, "x1": x1, "y1": y1,
+                       "c0x": c0x, "c0y": c0y, "c1x": c1x, "c1y": c1y,
+                       "ux": ux, "uy": uy, "uw": uw, "uh": uh,
+                       "pm_target": pm_target, "pm_old": pm_old,
+                       "pad": np.zeros((uh, uw, 4), dtype=np.uint8),
+                       "base": base, "prepared": True,
+                       "placeholder": False}
+        self.phase = "anim"
+        self._set_timer(ANIM_MS)
+        self._render_and_push()
+        u.ShowWindow(self._hwnd, SW_SHOW)
+        log.info("屏幕翻译 loading 页已弹出（%.2fs）",
+                 time.time() - getattr(self, "_screen_req_t0", time.time()))
+
+    def finish_screen_loading(self, text, meta, req_id=None):
+        """VLM 返回后：把 loading 页的正文换成结果。"""
+        sd = self.screen_data
+        if sd is None or sd.get("req") != req_id:
+            return False
+        sd["text"] = text or ""
+        sd["meta"] = meta or ""
+        sd["loading"] = False
+        self._screen_layer = None
+        self._screen_layer_key = None
+        self._screen_bgra = None
+        self._scroll = 0
+        self._follow = False
+        self._frame_key = None
+        self._render_and_push()
+        return True
+
+    def abort_screen_loading(self, req_id=None):
+        """loading 中出错或被取消：回到语音字幕条。"""
+        sd = self.screen_data
+        if sd is None or sd.get("req") != req_id:
+            return
+        self.end_screen_result()
+
+    def end_screen_result(self):
+        """关掉结果页，变回原来的语音字幕条。"""
+        if self.screen_data is None:
+            return
+        self.screen_data = None
+        self._notify_screen_active(False)
+        self._morph = None
+        self._screen_layer = None
+        self._screen_layer_key = None
+        self._screen_bgra = None
+        self._screen_close_rect = None
+        g = self._speech_geom
+        if g:
+            w0, h0, x0, y0 = g
+            self._apply_geometry(w0, h0, x0, y0)
+            self._fields = self._build_fields()
+            self._grain_cache = None
+            self._capture_backdrop()
+        self.phase = "ready"
+        self._frame_key = None
+        self._scroll = 0
+        self._follow = True
+        self._set_timer(REST_MS)
+        self._render_and_push()
+
+    def _render_morph(self):
+        """拉伸变形：大小走欠阻尼弹簧（过冲 → 回弹）→ 果冻感。"""
+        st = self._morph
+        p = max(0.0, min(1.0, (time.time() - st["t0"]) / st["dur"]))
+        if st.get("pm_target") is not None:
+            return self._render_morph_fast(st, p)
+        w, h = self.w, self.h
+        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+        # 旧画面：原位淡出
+        a_old = 1.0 - _smooth(p / 0.35)
+        if st.get("old") is not None and a_old > 0.01:
+            o = st["old"]
+            if a_old < 0.999:
+                o = o.copy()
+                o.putalpha(o.getchannel("A").point(lambda v: int(v * a_old)))
+            canvas.alpha_composite(o, st["old_xy"])
+
+        # 新画面：宽高按椭圆弹簧从旧尺寸长到新尺寸，会过冲一点再回弹
+        a, b = 3.0, 8.0          # 欠阻尼 → 过冲约 30% 的增量，果冻感明显
+        e = 1 - math.exp(-a * p) * (math.cos(b * p) + (a / b) * math.sin(b * p))
+        wc = max(2, int(st["w0"] + (st["w1"] - st["w0"]) * e))
+        hc = max(2, int(st["h0"] + (st["h1"] - st["h0"]) * e))
+        img = st["target"].resize((wc, hc), Image.BILINEAR)
+        a_new = 1.0 if st.get("placeholder") else _smooth(p / 0.30)
+        if a_new < 0.999:
+            img.putalpha(img.getchannel("A").point(lambda v: int(v * a_new)))
+        canvas.alpha_composite(img, ((w - wc) // 2, (h - hc) // 2))
+
+        if p >= 1.0:
+            return self._finish_morph(st)
+        return canvas
+
+    def _finish_morph(self, st):
+        self._morph = None
+        self._apply_geometry(st["w1"], st["h1"], st["x1"], st["y1"])
+        # 复用 loading 页那份已算好的玻璃底，不用再花 0.4 秒重算
+        if st.get("base") is not None:
+            self._base_cache = st["base"]
+        self.phase = "ready"
+        self._frame_key = None
+        return self._render_screen_result()
+
+    def _render_morph_fast(self, st, p):
+        """果冻动画快路径：预乘 BGRA + cv2，一帧 ~20ms → 30fps。"""
+        import cv2
+
+        a, b = 3.0, 8.0
+        e = 1 - math.exp(-a * p) * (math.cos(b * p) + (a / b) * math.sin(b * p))
+        wc = max(2, int(st["w0"] + (st["w1"] - st["w0"]) * e))
+        hc = max(2, int(st["h0"] + (st["h1"] - st["h0"]) * e))
+        ep = min(e, 1.0)      # 中心单调走到终态（过冲时以中心为锚点膨胀）
+        ccx = st["c0x"] + (st["c1x"] - st["c0x"]) * ep
+        ccy = st["c0y"] + (st["c1y"] - st["c0y"]) * ep
+
+        out = st["pad"].copy()
+        H, W = out.shape[:2]
+
+        # 旧画面淡出（只在 p < 0.35 的那几帧还需要）
+        a_old = 1.0 - _smooth(p / 0.35)
+        old_pm = st.get("pm_old")
+        if old_pm is not None and a_old > 0.01:
+            o = old_pm if a_old >= 0.999 else cv2.convertScaleAbs(old_pm, alpha=a_old)
+            ox, oy = st["old_xy"]
+            oh, ow = o.shape[:2]
+            x0, y0 = max(0, ox), max(0, oy)
+            x1, y1 = min(W, ox + ow), min(H, oy + oh)
+            if x1 > x0 and y1 > y0:
+                out[y0:y1, x0:x1] = o[y0 - oy:y1 - oy, x0 - ox:x1 - ox]
+
+        scaled = cv2.resize(st["pm_target"], (wc, hc),
+                            interpolation=cv2.INTER_LINEAR)
+        a_new = _smooth(p / 0.30)
+        if a_new < 0.999:
+            scaled = cv2.convertScaleAbs(scaled, alpha=a_new)
+
+        x = int(ccx - wc / 2.0) - st["ux"]
+        y = int(ccy - hc / 2.0) - st["uy"]
+        # 过冲时可能超出窗口 → 裁掉超出窗口的部分
+        sx0, sy0 = max(0, -x), max(0, -y)
+        sx1, sy1 = min(wc, W - x), min(hc, H - y)
+        if sx1 > sx0 and sy1 > sy0:
+            sub = np.ascontiguousarray(scaled[sy0:sy1, sx0:sx1])
+            dy0, dx0 = y + sy0, x + sx0
+            dh, dw = sy1 - sy0, sx1 - sx0
+            if old_pm is not None and a_old > 0.01:
+                # 还在交叉淡入：target 以 alpha-over 叠到旧画面上
+                dstc = np.ascontiguousarray(out[dy0:dy0 + dh, dx0:dx0 + dw])
+                if dstc.shape == sub.shape:
+                    inv = cv2.bitwise_not(sub[..., 3])
+                    inv4 = cv2.merge([inv, inv, inv, inv])
+                    o2 = cv2.multiply(dstc, inv4, scale=1.0 / 255.0)
+                    out[dy0:dy0 + dh, dx0:dx0 + dw] = cv2.add(sub, o2)
+                else:
+                    out[dy0:dy0 + dh, dx0:dx0 + dw] = sub
+            else:
+                out[dy0:dy0 + dh, dx0:dx0 + dw] = sub
+
+        if p >= 1.0:
+            return self._finish_morph(st)
+        return out
+
+    def _screen_body_layer(self):
+        """把模型返回的「原文 → 译文」排成长图（可滚动）。"""
+        sd = self.screen_data
+        key = (sd["text"], self.w)
+        if self._screen_layer_key == key and self._screen_layer is not None:
+            return self._screen_layer
+        text_pad = int(46 * self.scale)
+        right = self.w - int(60 * self.scale)
+        max_w = max(120, right - text_pad)
+        f_src = self._font(15)
+        f_dst = self._font(23, True)
+        rows = []
+        for raw in sd["text"].splitlines():
+            s = raw.strip()
+            if not s:
+                continue
+            if "→" in s:
+                src, dst = (x.strip() for x in s.split("→", 1))
+            elif "->" in s:
+                src, dst = (x.strip() for x in s.split("->", 1))
+            else:
+                src, dst = "", s
+            if src:
+                for ln in self._wrap(src, f_src, max_w):
+                    rows.append((ln, f_src, (188, 201, 214, 255),
+                                 int(21 * self.scale)))
+            if dst:
+                for ln in self._wrap(dst, f_dst, max_w):
+                    rows.append((ln, f_dst, (233, 190, 108, 255),
+                                 int(31 * self.scale)))
+            rows.append(("", f_src, (0, 0, 0, 0), int(9 * self.scale)))
+        total = max(1, sum(g for *_, g in rows))
+        img = Image.new("RGBA", (self.w, total), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        y = 0
+        for text, font, color, gap in rows:
+            if text:
+                d.text((text_pad, y), text, font=font, fill=color)
+            y += gap
+        img = self._with_shadow(img)
+        self._screen_layer, self._screen_layer_key = img, key
+        return img
+
+    def _render_screen_result(self):
+        w, h = self.w, self.h
+        # 和语音字幕条完全同一套玻璃：相同的透明度渐变、染色、高光、磨砂
+        canvas = self._compose_base().copy()
+        text_pad = int(46 * self.scale)
+        header_h = int(108 * self.scale)
+
+        head = Image.new("RGBA", (w, header_h), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(head)
+        hd.text((text_pad, int(28 * self.scale)), "屏幕翻译 · 视觉大模型",
+                font=self._font(16), fill=(126, 178, 208, 255))
+        if self.screen_data.get("meta"):
+            hd.text((text_pad, int(56 * self.scale)),
+                    self.screen_data["meta"], font=self._font(12),
+                    fill=(112, 136, 154, 255))
+
+        # 右上角「返回」按钮（点了退出结果页）
+        cf = self._font(12)
+        label = "✕ 返回"
+        tw = hd.textlength(label, font=cf)
+        bh = int(28 * self.scale)
+        bw = int(tw + 24 * self.scale)
+        bx1 = w - int(34 * self.scale)
+        bx0 = bx1 - bw
+        by0 = int(26 * self.scale)
+        hd.rounded_rectangle([bx0, by0, bx1, by0 + bh], radius=bh // 2,
+                             fill=(255, 255, 255, 20),
+                             outline=(255, 255, 255, 70), width=1)
+        hd.text((bx0 + int(12 * self.scale), by0 + int(6 * self.scale)),
+                label, font=cf, fill=(228, 236, 246, 235))
+        self._screen_close_rect = (bx0, by0, bx1, by0 + bh)
+
+        head = self._with_shadow(head)
+        canvas.alpha_composite(head, (0, 0))
+
+        if self.screen_data.get("loading"):
+            # 先把窗口弹出来，正文（结果）稍后替换
+            self._max_scroll = 0
+            self._scroll = 0
+            ly = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            dl = ImageDraw.Draw(ly)
+            f1 = self._font(28, True)
+            msg = "正在识别并翻译…"
+            tw = dl.textlength(msg, font=f1)
+            dl.text(((w - tw) / 2, h / 2 - int(46 * self.scale)), msg,
+                    font=f1, fill=(233, 190, 108, 240))
+            f2 = self._font(13)
+            hint = "按 Ctrl+Alt+T 或点右上角「✕ 返回」可以取消"
+            hw = dl.textlength(hint, font=f2)
+            dl.text(((w - hw) / 2, h / 2 + int(14 * self.scale)), hint,
+                    font=f2, fill=(168, 190, 210, 210))
+            canvas.alpha_composite(self._with_shadow(ly))
+            return canvas
+
+        body = self._screen_body_layer()
+        body_h = max(10, h - header_h - int(30 * self.scale))
+        self._max_scroll = max(0, body.height - body_h)
+        self._scroll = max(0, min(self._scroll, self._max_scroll))
+        if body.height > body_h:
+            vis = body.crop((0, self._scroll, w, self._scroll + body_h))
+            canvas.alpha_composite(vis, (0, header_h))
+        else:
+            canvas.alpha_composite(body, (0, header_h))
+
+        if self._scroll < self._max_scroll - 1:
+            d2 = ImageDraw.Draw(canvas)
+            hint = "▲ 滚轮查看全部"
+            tw2 = d2.textlength(hint, font=self._font(11))
+            d2.text((w - int(34 * self.scale) - tw2, h - int(24 * self.scale)),
+                    hint, font=self._font(11), fill=(200, 210, 220, 200))
+        return canvas
+
     def _scroll_by(self, notches):
         """滚轮滚动正文；滚到底部时恢复自动跟随。"""
         step = int(34 * self.scale)
         self._scroll = max(0, min(self._max_scroll, self._scroll + int(notches * step)))
         self._follow = self._scroll >= self._max_scroll - 1
         self._frame_key = None          # 强制重绘
+        self._screen_bgra = None
         if self._hwnd:
             u.PostMessageW(self._hwnd, WM_APP + 1, 0, 0)
 
@@ -1167,9 +1609,21 @@ class Overlay:
     def _render_and_push(self):
         if self._fast_push():
             return
+        # 屏幕翻译页的静态缓存：拖动窗口只改位置，图像没变 → 直接推缓存（~几毫秒）
+        if (self.screen_data is not None and self._screen_bgra is not None
+                and self._morph is None and self._anim is None):
+            self._push_array(self._screen_bgra)
+            return
         img = self._render()
         self._base_key = None
-        self._push_array(self._premultiply(img))
+        if isinstance(img, np.ndarray):      # 果冻动画快路径：已是预乘 BGRA
+            self._push_array(img)
+            return
+        arr = self._premultiply(img)
+        if (self.screen_data is not None and self._morph is None
+                and self._anim is None):
+            self._screen_bgra = arr
+        self._push_array(arr)
 
     # ---------------- 快速合成（动画帧只更新图标区域） ----------------
     @staticmethod
@@ -1243,7 +1697,7 @@ class Overlay:
                 self._content["src_mode"] = src_mode
             if sources is not None:
                 self._content["sources"] = sources
-        if self._hwnd:
+        if self._hwnd and self.screen_data is None:
             u.PostMessageW(self._hwnd, WM_APP + 1, 0, 0)
 
     def close(self):
@@ -1375,6 +1829,9 @@ class Overlay:
         hmenu = u.CreatePopupMenu()
         label = "显示字幕条" if getattr(self, "_hidden", False) else "隐藏字幕条"
         u.AppendMenuW(hmenu, MF_STRING, 1, label)
+        if getattr(self, "on_screen_translate", None):
+            u.AppendMenuW(hmenu, MF_STRING, 3,
+                          getattr(self, "screen_menu_label", "屏幕翻译"))
         u.AppendMenuW(hmenu, MF_STRING, 2, "退出")
         pt = wintypes.POINT()
         u.GetCursorPos(ctypes.byref(pt))
@@ -1387,6 +1844,11 @@ class Overlay:
             self._toggle_visible()
         elif cmd == 2:
             u.PostMessageW(self._hwnd, WM_CLOSE, 0, 0)
+        elif cmd == 3:
+            try:
+                self.on_screen_translate()
+            except Exception:
+                pass
 
     def _toggle_visible(self):
         self._hidden = not getattr(self, "_hidden", False)

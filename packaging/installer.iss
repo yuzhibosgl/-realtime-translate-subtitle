@@ -7,7 +7,7 @@
 
 #define MyAppName "实时翻译字幕"
 #define MyAppNameCn "实时翻译API版"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "3.0.0"
 #define MyAppPublisher "yuzhibosgl"
 #define MyAppExeName "实时翻译API版.exe"
 #define BuildRoot AddBackslash(SourcePath) + "..\dist\实时翻译API版"

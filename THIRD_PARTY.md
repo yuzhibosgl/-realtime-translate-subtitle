@@ -35,8 +35,11 @@
 | DeepSeek API | 深度求索 | 语音识别 `/v1/tools/asr` + 翻译 | DeepSeek 开放平台条款 |
 | 硅基流动 | SiliconFlow | 语音识别 + 翻译 | SiliconFlow 服务条款 |
 | OpenAI API | OpenAI | whisper-1 + gpt-4o-mini | OpenAI 使用条款 |
+| 阿里云百炼 · qwen3-vl-plus | 阿里云 | 屏幕翻译：视觉理解 + 翻译（截图会发送到该服务） | 阿里云服务协议 |
 
 **本仓库不包含任何 API Key**，使用者需自行申请并遵守对应平台条款。
+
+**屏幕翻译**（v3.0）会把屏幕截图发送到阿里云百炼；请勿在含敏感信息的画面上使用。
 
 ## 四、Python 运行时与打包
 
@@ -50,6 +53,7 @@
 | SoundCard | Bastian Bechtold | BSD-3-Clause | 系统声音回环采集 |
 | websockets | Aymeric Augustin 等 | BSD-3-Clause | 与云端的 WebSocket 通信 |
 | Inno Setup | Jordan Russell / Martijn Laan | Inno Setup License（允许自由分发） | 生成 Windows 安装包 |
+| OpenCV（opencv-contrib-python） | OpenCV 社区 | Apache-2.0 | 屏幕翻译的玻璃合成（cv2.remap / resize） |
 | PortAudio | PortAudio 社区 | MIT | 底层音频 I/O（经 sounddevice） |
 
 ## 五、视觉参考（**只参考了风格，未使用其代码或素材**）

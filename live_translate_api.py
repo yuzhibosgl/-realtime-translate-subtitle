@@ -1,7 +1,8 @@
-"""实时语音翻译字幕 · API 版
+"""实时语音翻译字幕 · API 版 v3.0.0
 
 识别：阿里云 paraformer-realtime-v2（WebSocket 流式）
 翻译：通义千问 qwen-flash（OpenAI 兼容 HTTP）
+屏幕翻译：qwen3-vl-plus（截图 → 视觉大模型，Ctrl+Alt+T）
 
 全程不需要本地模型，只要有网络和 key 就能跑。
 界面与本地版完全一致（overlay.py / icon.py 原样复用）。
@@ -25,6 +26,7 @@ import providers
 
 SAMPLE_RATE = 16000
 BLOCK = 1600                 # 100ms，音源与识别都按这个切
+APP_VERSION = "3.0.0"
 
 
 def app_dir():
@@ -738,7 +740,7 @@ class Recorder:
         if paused == self.paused:
             return
         self.paused = paused
-        log.info("倾听%s", "已暂停（窗口收起）" if paused else "已恢复")
+        log.info("倾听%s", "已暂停（窗口收起 / 屏幕翻译中）" if paused else "已恢复")
 
     def _emit(self, floats):
         if self.paused:
@@ -1078,11 +1080,17 @@ def run_window(source="mic"):
                 obj.stop.set()
 
     ov.on_close = shutdown
-    def _on_collapse(collapsed):
+    def _apply_pause():
         rec = holder.get("rec")
-        if rec is not None:
-            rec.set_paused(collapsed)
+        if rec is None:
+            return
+        # 收起成小球 或 屏幕翻译页开着 → 暂停听音（两者互不干扰）
+        rec.set_paused(bool(ov.collapsed or getattr(ov, "screen_data", None) is not None))
+
+    def _on_collapse(collapsed):
+        _apply_pause()
     ov.on_collapse = _on_collapse
+    ov.on_screen_active = lambda active: _apply_pause()
 
     def _toggle_source(name):
         """点右上角的「麦克风」/「系统」：各自独立开关，可同时打开。"""
@@ -1099,6 +1107,19 @@ def run_window(source="mic"):
         ov.set_content(sources=rec.sources())
 
     ov.on_toggle_source = _toggle_source
+
+    try:                          # 屏幕翻译 · 视觉大模型预览
+        import screen_vlm as _sv
+
+        def _screen_translate_entry():
+            threading.Thread(target=_sv.screen_task,
+                             args=(ov, API_KEY, CLOUD_BASE), daemon=True).start()
+
+        ov.on_screen_translate = _screen_translate_entry
+        ov.screen_menu_label = _sv.LABEL
+    except Exception:
+        log.exception("屏幕翻译(VLM) 模块加载失败")
+
     try:
         ov.run()
     except KeyboardInterrupt:
@@ -1133,8 +1154,8 @@ def main():
         # 命令行指定了就覆盖配置文件里的开关
         globals()["MIC_ON"] = source in ("mic", "both")
         globals()["SYS_ON"] = source in ("system", "both")
-    log.info("启动 API 版：识别=%s 翻译=%s 音源=%s",
-             ASR_MODEL, CLOUD_MODEL,
+    log.info("启动 API 版 v%s：识别=%s 翻译=%s 音源=%s",
+             APP_VERSION, ASR_MODEL, CLOUD_MODEL,
              source or f"沿用上次（麦克风={'开' if MIC_ON else '关'} "
                        f"系统={'开' if SYS_ON else '关'}）")
 
