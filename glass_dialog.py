@@ -292,7 +292,7 @@ class GlassKeyDialog:
                             fill=(255, 255, 255, 26) if not self._open else (96, 168, 226, 190),
                             outline=(168, 204, 234, 140),
                             width=max(1, int(1.2 * s)))
-        d.text((sel[0] + int(14 * s), sel[1] + int(10 * s)), cur["name"],
+        d.text((sel[0] + int(14 * s), sel[1] + int(10 * s)), providers.screen_name(cur),
                font=_font(11, True), fill=C_TITLE)
         # 右侧箭头
         cx, cy = sel[2] - int(22 * s), (sel[1] + sel[3]) // 2
@@ -317,7 +317,7 @@ class GlassKeyDialog:
                 self._option_rects.append((p["id"], r))
                 if p["id"] == self.pid:
                     d.rounded_rectangle(r, radius=int(7 * s), fill=(96, 168, 226, 170))
-                d.text((r[0] + int(12 * s), r[1] + int(6 * s)), p["name"],
+                d.text((r[0] + int(12 * s), r[1] + int(6 * s)), providers.screen_name(p),
                        font=_font(10.5, p["id"] == self.pid), fill=C_TITLE)
                 d.text((r[2] - int(96 * s), r[1] + int(7 * s)),
                        "一个 Key" if not providers.needs_asr_key(p["id"]) else "需两个 Key",
@@ -329,7 +329,7 @@ class GlassKeyDialog:
             d.text((pad, sel[3] + int(8 * s)),
                    "获取：" + cur["where"], font=_font(9.5), fill=C_HINT)
             y = sel[3] + int(30 * s)
-            y = self._field(d, pad, y, f"{cur['name']} 的 API Key", "key",
+            y = self._field(d, pad, y, f"{providers.screen_name(cur)} 的 API Key", "key",
                             "粘贴 sk- 开头的 Key")
             # 输入框下面的小按钮：粘贴 / 清空 / 显示明文
             self._mini = []

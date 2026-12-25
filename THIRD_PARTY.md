@@ -33,8 +33,8 @@
 | 阿里云百炼 · Paraformer | 阿里云 | 流式语音识别 | 阿里云服务协议 |
 | 阿里云百炼 · 通义千问 | 阿里云 | 机器翻译 | 阿里云服务协议 |
 | DeepSeek API | 深度求索 | 语音识别 `/v1/tools/asr` + 翻译 | DeepSeek 开放平台条款 |
-| 硅基流动 | SiliconFlow | 语音识别 + 翻译 | SiliconFlow 服务条款 |
-| OpenAI API | OpenAI | whisper-1 + gpt-4o-mini | OpenAI 使用条款 |
+| 硅基流动 | SiliconFlow | 语音识别 + 翻译 + 屏幕翻译（Qwen3-VL） | SiliconFlow 服务条款 |
+| OpenAI API | OpenAI | whisper-1 + gpt-4o-mini（含屏幕翻译视觉） | OpenAI 使用条款 |
 | 阿里云百炼 · qwen3-vl-plus | 阿里云 | 屏幕翻译：视觉理解 + 翻译（截图会发送到该服务） | 阿里云服务协议 |
 
 **本仓库不包含任何 API Key**，使用者需自行申请并遵守对应平台条款。

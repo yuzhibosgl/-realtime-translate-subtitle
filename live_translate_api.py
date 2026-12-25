@@ -26,7 +26,7 @@ import providers
 
 SAMPLE_RATE = 16000
 BLOCK = 1600                 # 100ms，音源与识别都按这个切
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 
 
 def app_dir():
@@ -58,6 +58,7 @@ ASR_WS_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
 PROVIDER_ID = os.environ.get("LIVE_PROVIDER", providers.DEFAULT_ID)
 API_KEY = ""            # 翻译用 key
 ASR_KEY = ""            # 识别用 key（百炼不支持识别时由用户另填）
+VISION_MODEL = ""       # 屏幕翻译用的视觉模型（按当前服务商；DeepSeek 没有）
 ASR_KIND = "dashscope"  # dashscope / http
 ASR_BASE = ""           # http 识别用的 base
 ASR_PATH = "/audio/transcriptions"   # http 识别的路径（各家不同）
@@ -72,7 +73,7 @@ def config_path():
 
 def load_app_config():
     """读 api_config.json：服务商 + key。环境变量优先，方便调试。"""
-    global PROVIDER_ID, API_KEY, ASR_KEY, CLOUD_BASE, CLOUD_MODEL
+    global PROVIDER_ID, API_KEY, ASR_KEY, CLOUD_BASE, CLOUD_MODEL, VISION_MODEL
     global ASR_KIND, ASR_MODEL, ASR_WS_URL, ASR_BASE, ASR_PATH, ASR_SEND_MODEL
     global MIC_ON, SYS_ON
 
@@ -93,6 +94,10 @@ def load_app_config():
 
     CLOUD_BASE = str(cfg.get("base_url") or cur["base"]).rstrip("/")
     CLOUD_MODEL = str(cfg.get("model") or cur["model"])
+    # 屏幕翻译：按服务商出自己的视觉模型；api_config.json 里 vision_model 可手动覆盖
+    VISION_MODEL = str(os.environ.get("LIVE_VISION_MODEL")
+                       or cfg.get("vision_model")
+                       or cur.get("vision_model") or "")
 
     ASR_KIND = cur["asr"] or "none"
     ASR_MODEL = cur["asr_model"] or ""
@@ -110,8 +115,8 @@ def load_app_config():
         if not ASR_KEY:
             ASR_KEY = ""
 
-    log.info("服务商=%s 翻译=%s 识别=%s(%s)", cur["name"], CLOUD_MODEL,
-             ASR_MODEL, ASR_KIND)
+    log.info("服务商=%s 翻译=%s 识别=%s(%s) 屏幕翻译=%s", cur["name"], CLOUD_MODEL,
+             ASR_MODEL, ASR_KIND, VISION_MODEL or "不可用")
 
 
 def save_app_config(provider_id, key, asr_key=""):
@@ -1112,8 +1117,18 @@ def run_window(source="mic"):
         import screen_vlm as _sv
 
         def _screen_translate_entry():
+            if not VISION_MODEL:
+                name = providers.get(PROVIDER_ID)["name"]
+                threading.Thread(
+                    target=_sv.message,
+                    args=("屏幕翻译",
+                          f"当前服务商 {name} 的 API 没有视觉模型，\n屏幕翻译不可用。\n\n"
+                          "请换用 阿里云百炼 / OpenAI / 硅基流动 的 Key。"),
+                    daemon=True).start()
+                return
             threading.Thread(target=_sv.screen_task,
-                             args=(ov, API_KEY, CLOUD_BASE), daemon=True).start()
+                             args=(ov, API_KEY, CLOUD_BASE, VISION_MODEL),
+                             daemon=True).start()
 
         ov.on_screen_translate = _screen_translate_entry
         ov.screen_menu_label = _sv.LABEL

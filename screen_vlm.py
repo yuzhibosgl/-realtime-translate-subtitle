@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""屏幕翻译 · 视觉大模型（VLM）预览版
+"""屏幕翻译 · 视觉大模型（VLM）
 
-截图 → 直接交给 qwen3-vl-plus（阿里云百炼多模态大模型）
-→ 模型自己看懂画面 → 一次性返回逐行「原文 → 译文」→ 结果窗。
+截图 → 直接交给当前服务商的视觉模型（百炼 qwen3-vl-plus / OpenAI gpt-4o-mini /
+硅基流动 Qwen3-VL 等）→ 一次性返回逐行「原文 → 译文」→ 玻璃结果页。
 
 入口：托盘图标右键 →「屏幕翻译（视觉大模型）」；或全局热键 Ctrl+Alt+T。
 """
@@ -13,6 +13,7 @@ import io
 import itertools
 import json
 import time
+import urllib.error
 import urllib.request
 
 from PIL import Image, ImageGrab
@@ -39,11 +40,12 @@ def shrink(img, width=MAX_WIDTH):
     return img.resize((width, h), Image.LANCZOS)
 
 
-def call_vlm(png_bytes, api_key, base):
+def call_vlm(png_bytes, api_key, base, model=None):
     """发一次多模态 chat/completions 请求。返回 (文字, 用时秒, usage)。"""
+    model = model or MODEL
     b64 = base64.b64encode(png_bytes).decode()
     payload = {
-        "model": MODEL,
+        "model": model,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": [
@@ -54,8 +56,9 @@ def call_vlm(png_bytes, api_key, base):
         ],
         "temperature": 0.1,
         "max_tokens": 1500,
-        "enable_thinking": False,
     }
+    if "dashscope" in base:
+        payload["enable_thinking"] = False      # 百炼专用参数，别家可能不认
     url = base.rstrip("/") + "/chat/completions"
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode(),
@@ -107,10 +110,34 @@ def message(title, text):
 _req_seq = itertools.count(1)
 
 
-def screen_task(ov, api_key, base):
+def _err_text(exc):
+    """HTTP 错误带上服务端返回的 message，别只显示 HTTP Error 400。"""
+    text = str(exc)
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            raw = exc.read().decode("utf-8", "ignore")
+            try:
+                j = json.loads(raw)
+                err = j.get("error")
+                if isinstance(err, dict):
+                    raw = err.get("message") or raw
+                elif err:
+                    raw = str(err)
+            except Exception:
+                pass
+            raw = " ".join(str(raw).split())
+            if raw:
+                text += " · " + raw[:300]
+        except Exception:
+            pass
+    return text
+
+
+def screen_task(ov, api_key, base, model=None):
     """热键：立刻果冻拉伸成「正在识别并翻译…」玻璃页 → 再发 VLM → 换成译文。"""
     import logging
     log = logging.getLogger("api")
+    model = model or MODEL
 
     # 已经在结果页（或 loading 页）→ 再按一次热键 = 收起 / 取消
     if getattr(ov, "screen_data", None) is not None:
@@ -130,16 +157,16 @@ def screen_task(ov, api_key, base):
         log.info("屏幕翻译(VLM)：发送 %dx%d 截图", shot.width, shot.height)
 
         # ↓ 不等模型：立刻让窗口出来（果冻拉伸 → loading 玻璃页）
-        meta = f"{MODEL} · 识别并翻译中…"
+        meta = f"{model} · 识别并翻译中…"
         ov.post(lambda: ov.start_screen_loading(rid, meta))
         started = True
 
         try:
-            out, dt, usage = call_vlm(buf.getvalue(), api_key, base)
+            out, dt, usage = call_vlm(buf.getvalue(), api_key, base, model)
         except Exception as exc:
             log.exception("VLM 请求失败")
             ov.post(lambda: ov.abort_screen_loading(rid))
-            message("屏幕翻译", f"请求失败：{exc}")
+            message("屏幕翻译", f"请求失败：{_err_text(exc)}")
             return
 
         if not out:
@@ -147,7 +174,7 @@ def screen_task(ov, api_key, base):
             message("屏幕翻译", "模型返回了空内容，换个画面再试。")
             return
 
-        detail = (f"{MODEL} · {dt:.1f} 秒 · "
+        detail = (f"{model} · {dt:.1f} 秒 · "
                   f"{usage.get('total_tokens', '?')} tokens")
         log.info("屏幕翻译(VLM) 完成：%.1fs %s", dt, usage.get("total_tokens"))
         ov.post(lambda: ov.finish_screen_loading(out, detail, rid))

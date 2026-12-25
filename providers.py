@@ -10,6 +10,7 @@
 PROVIDERS = [
     {
         "id": "dashscope",
+        "vision_model": "qwen3-vl-plus",
         "name": "阿里云百炼",
         "short": "百炼",
         # 兼容模式地址
@@ -28,6 +29,7 @@ PROVIDERS = [
     },
     {
         "id": "openai",
+        "vision_model": "gpt-4o-mini",
         "name": "OpenAI",
         "short": "OpenAI",
         "base": "https://api.openai.com/v1",
@@ -43,6 +45,7 @@ PROVIDERS = [
     },
     {
         "id": "siliconflow",
+        "vision_model": "Qwen/Qwen3-VL-32B-Instruct",
         "name": "硅基流动",
         "short": "硅基流动",
         "base": "https://api.siliconflow.cn/v1",
@@ -58,6 +61,7 @@ PROVIDERS = [
     },
     {
         "id": "deepseek",
+        "vision_model": None,
         "name": "DeepSeek",
         "short": "DeepSeek",
         "base": "https://api.deepseek.com/v1",
@@ -77,6 +81,11 @@ BY_ID = {p["id"]: p for p in PROVIDERS}
 DEFAULT_ID = "dashscope"
 
 DASHSCOPE_ASR = BY_ID["dashscope"]
+
+
+def screen_name(p):
+    """界面显示用的服务商名：没有视觉模型的服务商标注「不支持屏幕翻译」。"""
+    return p["name"] + ("" if p.get("vision_model") else "（不支持屏幕翻译）")
 
 
 def get(pid):
